@@ -1,4 +1,4 @@
-const {test}=require('node:test');
+﻿const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {webcrypto}=require('node:crypto');
@@ -69,19 +69,23 @@ test('encrypted test keys decrypt only for lower environments',async()=>{
 });
 test('login applies idToken to consultation without exposing it and environment changes clear it',async()=>{
  const {w,d,dom}=open();const calls=[];
- w.fetch=async(url,options)=>{calls.push({url,options});return {ok:true,status:200,text:async()=>JSON.stringify(calls.length===1?{idToken:'test-private-token',accessToken:'test-access',refreshToken:'test-refresh'}:{id:'trx-test'})};};
+ w.fetch=async(url,options)=>{calls.push({url,options});return {ok:true,status:200,text:async()=>JSON.stringify(calls.length===1?{idToken:'test-private-token',accessToken:'test-access',refreshToken:'test-refresh',expiresIn:3600,apiKey:'test-session-key',createdAt:'2026-11-09T16:11:21.123',forceChangePassword:false}:{id:'trx-test'})};};
  d.querySelector('#api-secret').value='test-merchant';
  d.querySelector('#api-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();
  assert.equal(calls.length,1);assert.equal(calls[0].options.headers['x-df-key'],'test-merchant');
- assert.ok(calls[0].options.headers['x-api-key']);assert.equal(calls[0].options.body,'{}');
+ assert.equal(calls[0].options.headers['x-api-key'],undefined);
+ assert.equal(calls[0].options.headers.Origin,undefined);assert.equal(calls[0].options.body,'{}');
  assert.ok(!d.querySelector('#response-body').textContent.includes('test-private-token'));
+ assert.ok(!d.querySelector('#response-body').textContent.includes('test-session-key'));
+ assert.ok(d.querySelector('#response-body').textContent.includes('[oculto]'));
  await navigate(w,'#productos/t2p/apis/consulta');
  assert.equal(d.querySelector('#send-request').disabled,false);
  assert.ok(d.querySelector('#api-secret').closest('[hidden]'));
  assert.ok(!d.querySelector('#article').textContent.includes('test-private-token'));
  d.querySelector('#api-path').value='/transactions/api/v1/T2P/getTransaction/trx-test';
  d.querySelector('#api-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();
- assert.equal(calls[1].options.headers.Authorization,'Bearer test-private-token');
+ assert.equal(calls[1].options.headers.Authorization,'test-private-token');
+ assert.equal(calls[1].options.headers['x-api-key'],'test-session-key');
  assert.equal(calls[1].options.body,undefined);
  const select=d.querySelector('#environment');select.value='qa';select.dispatchEvent(new w.Event('change'));
  assert.equal(d.querySelector('#send-request').disabled,true);dom.window.close();
@@ -215,4 +219,113 @@ test('search finds content without accents and navigates directly to a product s
  assert.equal(d.querySelector('#search-links img'),null);
  input.value='';input.dispatchEvent(new w.Event('input'));
  assert.equal(d.querySelector('#search-results').hidden,true);dom.window.close();
+});
+const sessionResponse={idToken:'test-private-token',accessToken:'test-access',refreshToken:'test-refresh',expiresIn:3600,apiKey:'test-session-key',createdAt:'2026-11-09T16:11:21.123',forceChangePassword:false};
+async function signIn(w,d,calls,loginResponse=sessionResponse){
+ w.fetch=async(url,options)=>{calls.push({url,options});return {ok:true,status:200,text:async()=>JSON.stringify(calls.length===1?loginResponse:{tid:'TP001912',status:'actived'})};};
+ d.querySelector('#api-secret').value='test-merchant';
+ d.querySelector('#api-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();
+}
+test('create terminal is registered after login in every product',()=>{
+ const {w,dom}=open();
+ for(const id of ['t2p','tenten']){
+  const product=w.DatafastProducts.get(id);
+  const ids=product.sections.map(section=>section.id);
+  assert.equal(ids.indexOf('apis/terminal'),ids.indexOf('apis/login')+1,id);
+  assert.deepEqual(Object.keys(product.apis).slice(0,2),['login','terminal'],id);
+  assert.equal(product.apis.terminal.path,'/terminals/api/v1/terminals/create');
+ }
+ dom.window.close();
+});
+test('login tester asks only for x-df-key and documents the contract',()=>{
+ const {d,dom}=open('/uat#productos/t2p/apis/login');
+ assert.ok(d.querySelector('#api-secret'));assert.equal(d.querySelector('#api-email'),null);assert.equal(d.querySelector('#api-password'),null);
+ assert.equal(d.querySelector('#send-request').disabled,true);
+ const text=d.querySelector('#article').textContent;
+ for(const expected of ['x-df-key','forceChangePassword','USER008','USER030','No envíes x-api-key'])assert.ok(text.includes(expected),expected);
+ assert.ok(!text.includes('Origin'));assert.ok(!/dominio/i.test(text));assert.ok(!/email/i.test(text));assert.ok(!text.includes('mobilePhone'));assert.ok(!text.includes('Bearer'));assert.ok(!text.includes('CORE027'));assert.ok(text.includes('llegan vacíos'));
+ const schema=JSON.parse(d.querySelector('.api-schema code').textContent);
+ assert.deepEqual(Object.keys(schema),['idToken','accessToken','refreshToken','expiresIn','apiKey','createdAt','forceChangePassword']);
+ dom.window.close();
+});
+test('create terminal sends the session headers without Bearer, an empty body and needs confirmation',async()=>{
+ const {w,d,dom}=open();const calls=[];
+ await signIn(w,d,calls);
+ assert.equal(calls.length,1);
+ await navigate(w,'#productos/t2p/apis/terminal');
+ assert.equal(d.querySelector('#api-body').value,'{}');assert.equal(d.querySelector('#api-body').readOnly,true);
+ assert.equal(d.querySelector('#send-request').disabled,true);
+ d.querySelector('#api-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();
+ assert.equal(calls.length,1);assert.equal(d.querySelector('#request-error').hidden,false);
+ const confirm=d.querySelector('#terminal-confirm');confirm.checked=true;confirm.dispatchEvent(new w.Event('change'));
+ assert.equal(d.querySelector('#send-request').disabled,false);
+ d.querySelector('#api-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();
+ assert.equal(calls.length,2);
+ assert.equal(calls[1].url,'https://api-uat.datafast.ec/terminals/api/v1/terminals/create');
+ assert.equal(calls[1].options.method,'POST');
+ assert.equal(calls[1].options.headers.Authorization,'test-private-token');
+ assert.equal(calls[1].options.headers['x-api-key'],'test-session-key');
+ assert.equal(calls[1].options.headers['x-df-key'],undefined);assert.equal(calls[1].options.headers.Origin,undefined);
+ assert.equal(calls[1].options.body,'{}');
+ assert.equal(confirm.checked,false);assert.equal(d.querySelector('#send-request').disabled,true);
+ dom.window.close();
+});
+test('forceChangePassword response explains why there is no session',async()=>{
+ const {w,d,dom}=open();const calls=[];
+ await signIn(w,d,calls,{expiresIn:0,apiKey:'test-session-key',forceChangePassword:true});
+ assert.match(d.querySelector('#request-error').textContent,/cambiar la contraseña/);
+ await navigate(w,'#productos/t2p/apis/terminal');
+ assert.equal(d.querySelector('#send-request').disabled,true);
+ dom.window.close();
+});
+test('a login without tokens clears the previous session',async()=>{
+ const {w,d,dom}=open();const calls=[];
+ await signIn(w,d,calls);
+ await navigate(w,'#productos/t2p/apis/terminal');
+ assert.doesNotMatch(d.querySelector('#token-note').textContent,/Inicia sesión/);
+ await navigate(w,'#productos/t2p/apis/login');
+ w.fetch=async(url,options)=>{calls.push({url,options});return {ok:true,status:200,text:async()=>JSON.stringify({expiresIn:0,apiKey:'test-session-key',forceChangePassword:true})};};
+ d.querySelector('#api-secret').value='test-merchant';d.querySelector('#api-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();
+ await navigate(w,'#productos/t2p/apis/terminal');
+ assert.match(d.querySelector('#token-note').textContent,/Inicia sesión/);
+ dom.window.close();
+});
+test('create terminal is documentation only in production',()=>{
+ for(const id of ['t2p','tenten']){
+  const {d,dom}=open(`/prod#productos/${id}/apis/terminal`);
+  assert.equal(d.querySelector('#api-form'),null);assert.equal(d.querySelector('#terminal-confirm'),null);
+  const schema=JSON.parse(d.querySelector('.api-schema code').textContent);
+  assert.deepEqual(Object.keys(schema),['tid','status']);assert.match(schema.tid,/^TP/);
+  const text=d.querySelector('#article').textContent;
+  for(const expected of ['TRML001','TRML004','TRML005','sin el prefijo Bearer','Solo documentación'])assert.ok(text.includes(expected),expected);
+  assert.ok(!text.includes('ruc:'));
+  dom.window.close();
+ }
+});
+test('affiliation explains credentials, password changes and how to get the TID inside each product',()=>{
+ for(const id of ['t2p','tenten']){
+  const {d,dom}=open(`/uat#productos/${id}/afiliacion`);
+  const headings=[...d.querySelectorAll('h2')].map(h=>h.textContent);
+  for(const expected of ['Credenciales de integración','Si cambias la contraseña','Obtén tu TID antes de integrar el SDK'])assert.ok(headings.includes(expected),expected);
+  assert.ok(d.querySelector(`a[href="#productos/${id}/apis/login"]`));
+  assert.ok(d.querySelector(`a[href="#productos/${id}/apis/terminal"]`));
+  assert.doesNotMatch(d.querySelector('#article').textContent,/TenTen|Tenten/);
+  dom.window.close();
+ }
+});
+test('Android pages and support page point to the new terminal and security guidance',()=>{
+ for(const id of ['t2p','tenten']){
+  const {d,dom}=open(`/uat#productos/${id}/android`);
+  assert.ok(d.querySelector(`a[href="#productos/${id}/apis/terminal"]`),id);
+  dom.window.close();
+ }
+ const {d,dom}=open('/uat#productos/t2p/soporte');
+ assert.ok([...d.querySelectorAll('h2')].some(h=>h.textContent==='Recomendaciones de seguridad'));
+ dom.window.close();
+});
+test('search finds the terminal contract and its error codes',()=>{
+ const {w,d,dom}=open();const input=d.querySelector('#wiki-search');
+ input.value='TRML004';input.dispatchEvent(new w.Event('input'));
+ assert.ok([...d.querySelectorAll('#search-links a')].some(link=>link.hash.endsWith('/apis/terminal')));
+ dom.window.close();
 });
