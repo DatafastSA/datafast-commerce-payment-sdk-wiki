@@ -246,8 +246,8 @@ test('login tester asks for x-df-key, email and password and documents the contr
  for(const id of ['#api-secret','#api-email','#api-password'])assert.ok(d.querySelector(id),id);
  assert.equal(d.querySelector('#send-request').disabled,true);
  const text=d.querySelector('#article').textContent;
- for(const expected of ['x-df-key','Origin','forceChangePassword','CORE027','No envíes x-api-key'])assert.ok(text.includes(expected),expected);
- assert.ok(!text.includes('mobilePhone'));assert.ok(!text.includes('Bearer'));
+ for(const expected of ['x-df-key','Origin','forceChangePassword','USER008','No envíes x-api-key','no incluye idToken'])assert.ok(text.includes(expected),expected);
+ assert.ok(!text.includes('mobilePhone'));assert.ok(!text.includes('Bearer'));assert.ok(!text.includes('CORE027'));assert.ok(!text.includes('llegan vacíos'));
  const schema=JSON.parse(d.querySelector('.api-schema code').textContent);
  assert.deepEqual(Object.keys(schema),['idToken','accessToken','refreshToken','expiresIn','apiKey','createdAt','forceChangePassword']);
  dom.window.close();
@@ -276,10 +276,23 @@ test('create terminal sends the session headers without Bearer, an empty body an
 });
 test('forceChangePassword response explains why there is no session',async()=>{
  const {w,d,dom}=open();const calls=[];
- await signIn(w,d,calls,{...sessionResponse,idToken:'',accessToken:'',refreshToken:'',forceChangePassword:true});
+ await signIn(w,d,calls,{expiresIn:0,apiKey:'test-session-key',forceChangePassword:true});
  assert.match(d.querySelector('#request-error').textContent,/cambiar la contraseña/);
  await navigate(w,'#productos/t2p/apis/terminal');
  assert.equal(d.querySelector('#send-request').disabled,true);
+ dom.window.close();
+});
+test('a login without tokens clears the previous session',async()=>{
+ const {w,d,dom}=open();const calls=[];
+ await signIn(w,d,calls);
+ await navigate(w,'#productos/t2p/apis/terminal');
+ assert.doesNotMatch(d.querySelector('#token-note').textContent,/Inicia sesión/);
+ await navigate(w,'#productos/t2p/apis/login');
+ w.fetch=async(url,options)=>{calls.push({url,options});return {ok:true,status:200,text:async()=>JSON.stringify({expiresIn:0,apiKey:'test-session-key',forceChangePassword:true})};};
+ d.querySelector('#api-secret').value='test-merchant';d.querySelector('#api-email').value='usuario@comercio.com';d.querySelector('#api-password').value='clave-de-prueba';
+ d.querySelector('#api-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();
+ await navigate(w,'#productos/t2p/apis/terminal');
+ assert.match(d.querySelector('#token-note').textContent,/Inicia sesión/);
  dom.window.close();
 });
 test('create terminal is documentation only in production',()=>{

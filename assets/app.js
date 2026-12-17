@@ -358,7 +358,7 @@ function apiResponseSchema(key) {
     }, null, 2))}</section>`;
   }
   if(key !== 'login') return '';
-  return `<section class="api-schema"><h2>Respuesta exitosa</h2><p class="api-note">Estructura de referencia. Con forceChangePassword en true, idToken, accessToken y refreshToken llegan vacíos.</p>${code(JSON.stringify({
+  return `<section class="api-schema"><h2>Respuesta exitosa</h2><p class="api-note">Estructura de referencia. Con forceChangePassword en true, la respuesta no incluye idToken, accessToken, refreshToken ni createdAt.</p>${code(JSON.stringify({
     idToken: '<idToken>',
     accessToken: '<accessToken>',
     refreshToken: '<refreshToken>',
@@ -388,7 +388,7 @@ function apiReference(key) {
   if(key === 'login') {
     return '<h2>Headers</h2>' + table(['Header', 'Descripción'], rows([
         ['x-df-key', 'Credencial entregada por Datafast para el ambiente.'],
-        ['Origin', 'Uno de los dominios registrados con Datafast. Es obligatorio en QA, UAT y PROD. Los navegadores lo agregan automáticamente; Postman y los servidores deben configurarlo.'],
+        ['Origin', 'Uno de los dominios registrados con Datafast. Envíalo en QA, UAT y PROD; en UAT y PROD se rechaza la solicitud si falta o no coincide. Los navegadores lo agregan automáticamente; Postman y los servidores deben configurarlo.'],
         ['Content-Type', '<code>application/json</code>']
       ]))
       + '<p>No envíes <code>x-api-key</code> en el login.</p>'
@@ -401,14 +401,15 @@ function apiReference(key) {
         ['expiresIn', 'Vigencia de la sesión en segundos.'],
         ['apiKey', 'Clave de acceso a las APIs de Datafast del ambiente. Se envía en el header <code>x-api-key</code> de las APIs que la requieren.'],
         ['createdAt', 'Fecha y hora de creación de la sesión.'],
-        ['forceChangePassword', '<code>true</code> cuando debes cambiar la contraseña antes de continuar. En ese caso <code>idToken</code>, <code>accessToken</code> y <code>refreshToken</code> llegan vacíos.']
+        ['forceChangePassword', '<code>true</code> cuando debes cambiar la contraseña antes de continuar. En ese caso la respuesta no incluye <code>idToken</code>, <code>accessToken</code>, <code>refreshToken</code> ni <code>createdAt</code>.']
       ]))
       + notice('apiKey y x-df-key', 'El <code>apiKey</code> de esta respuesta es diferente del <code>x-df-key</code> entregado por Datafast. No se pueden intercambiar.')
       + '<h2>Errores de autorización</h2>' + table(['Situación', 'Resultado'], authorizationErrors.login)
       + '<p>Si recibes un rechazo, verifica el ambiente, el <code>x-df-key</code> y el <code>Origin</code> enviado. Si el problema continúa, repórtalo a Datafast indicando ambiente, fecha y hora, sin incluir la credencial.</p>'
       + '<h2>Errores del login</h2>' + table(['Código', 'Descripción', 'Acción recomendada'], [
-        ['<code>CORE027</code>', 'No fue posible autenticar al usuario.', 'Verifica el email y la contraseña. Si el problema continúa, repórtalo a Datafast indicando ambiente, fecha y hora. No reintentes en bucle.']
+        ['<code>USER008</code>', 'Credenciales inválidas.', 'Verifica el email y la contraseña. Si el problema continúa, repórtalo a Datafast indicando ambiente, fecha y hora. No reintentes en bucle.']
       ])
+      + '<p>El cuerpo del error incluye los campos <code>code</code> y <code>message</code>.</p>'
       + '<p>Si envías una contraseña incorrecta varias veces seguidas, el acceso puede bloquearse temporalmente. No reintentes el login automáticamente.</p>';
   }
   if(key === 'terminal') {
@@ -430,7 +431,8 @@ function apiReference(key) {
         ['<code>TRML001</code>', 'No fue posible obtener un TID.', 'Repórtalo a Datafast indicando ambiente, fecha y hora.'],
         ['<code>TRML004</code>', 'No se encontró un comercio para el usuario de la sesión.', 'Inicia sesión con el usuario titular del comercio y verifica que esté afiliado.'],
         ['<code>TRML005</code>', 'El comercio no tiene un subcomercio configurado.', 'Repórtalo a Datafast indicando ambiente, fecha y hora.']
-      ]);
+      ])
+      + '<p>El cuerpo del error incluye los campos <code>code</code> y <code>message</code>.</p>';
   }
   return '';
 }
@@ -524,8 +526,9 @@ function renderApi(key, product) {
       const output=document.getElementById('response-body');output.textContent=parsed!==null?JSON.stringify(parsed,(name,value)=> /^(idToken|accessToken|refreshToken|apiKey)$/i.test(name) ? '[oculto]' : value,2):(raw || '(Sin contenido)');output.hidden=false;document.getElementById('response-empty').hidden=true;
       if(key==='login' && response.ok && parsed){
         const token=parsed.idToken || parsed.data?.idToken || parsed.body?.idToken;
-        if(typeof token==='string') authorizationToken=token;
-        if(typeof parsed.apiKey==='string') sessionApiKey=parsed.apiKey;
+        // Un login sin tokens (forceChangePassword) no deja ninguna sesión previa activa.
+        authorizationToken=typeof token==='string' ? token : '';
+        sessionApiKey=typeof parsed.apiKey==='string' ? parsed.apiKey : '';
         if(parsed.forceChangePassword===true) showError('Debes cambiar la contraseña antes de continuar. La respuesta no incluye tokens.');
       }
       if(key==='terminal' && response.ok) terminalConfirm.checked=false;
